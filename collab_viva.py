@@ -1,6 +1,7 @@
 import streamlit as st
 import re
 import uuid
+import random
 from datetime import date
 from gsheets_db import get_worksheet
 
@@ -30,111 +31,123 @@ def delete_post_from_sheet(post_id):
             fetch_all_posts.clear()
             return
 
+def make_viva_question(topic, notes, q_num):
+    words = list(set(re.findall(r"\b[A-Za-z]{5,}\b", notes)))
+    ignore = {"return", "import", "printf", "system", "public", "static", "string", "output", "result", "values", "include", "using", "namespace"}
+    keys = [w for w in words if w.lower() not in ignore]
+    sentences = [s.strip() for s in re.split(r"[.\n;]", notes) if len(s.strip()) > 18]
+    kw = keys[(q_num - 1) % len(keys)] if keys else topic
+    sent = sentences[(q_num - 1) % len(sentences)] if sentences else f"Core working principle of {topic}"
+
+    templates = [
+        (f"What is the primary objective of '{topic}', and where is it applied in real-world systems?",
+         f"The goal of {topic} is to implement and verify {kw}. In real-world systems, it automates tasks, improves reliability, or optimizes resource usage.",
+         [kw.lower(), "purpose", "objective", "used", "application", "system", "automate", "control"]),
+        (f"Explain the role of '{kw}' in your experiment '{topic}'.",
+         f"In {topic}, '{kw}' handles core logic, measurement, or data flow as referenced in: '{sent}'.",
+         [kw.lower(), "role", "used", "value", "data", "process", "input", "output"]),
+        (f"What happens if invalid, empty, or extreme boundary inputs are given to '{topic}'?",
+         "Without boundary checks, extreme or invalid inputs cause runtime errors, hardware inaccuracies, or infinite loops.",
+         ["error", "empty", "null", "crash", "overflow", "boundary", "invalid", "fail", "wrong"]),
+        (f"How can you optimize '{topic}' for better speed, accuracy, or lower cost?",
+         "Optimization involves reducing time/space complexity, eliminating redundant steps, or calibrating components for higher accuracy.",
+         ["time", "space", "complexity", "faster", "memory", "optimize", "accuracy", "cost", "better"]),
+        (f"Explain this part of your notes/code in your own words: '{sent[:90]}...'",
+         f"This step executes a key operation in {topic}, ensuring the input is processed accurately toward the expected output.",
+         [kw.lower(), "step", "works", "executes", "function", "output", "input", "means"]),
+        (f"What alternative method or component could replace '{kw}' in '{topic}', and what are the trade-offs?",
+         f"An alternative approach to {kw} may offer simpler setup or lower cost, but could trade off speed, scalability, or precision.",
+         ["alternative", "instead", "compare", "faster", "simpler", "trade", "better", "cost"])
+    ]
+    q_text, a_text, kws = templates[(q_num - 1) % len(templates)]
+    return {"q": q_text, "a": a_text, "kw": kws}
+
 def render_viva():
-    st.subheader("🔬 Interactive Lab Viva Mock Examiner")
-    st.caption("Answer viva questions step by step—reveal answers anytime or click Quit Viva to stop.")
+    st.subheader("🔬 Continuous Lab Viva Mock Examiner")
+    st.caption("Keeps asking fresh viva questions nonstop until you click Quit Viva.")
 
     if "viva_active" not in st.session_state:
         st.session_state.viva_active = False
-    if "viva_qs" not in st.session_state:
-        st.session_state.viva_qs = []
-    if "viva_idx" not in st.session_state:
-        st.session_state.viva_idx = 0
+    if "viva_topic" not in st.session_state:
+        st.session_state.viva_topic = ""
+    if "viva_notes" not in st.session_state:
+        st.session_state.viva_notes = ""
+    if "viva_num" not in st.session_state:
+        st.session_state.viva_num = 1
+    if "viva_curr" not in st.session_state:
+        st.session_state.viva_curr = None
     if "viva_show" not in st.session_state:
         st.session_state.viva_show = False
     if "viva_score" not in st.session_state:
         st.session_state.viva_score = 0
 
     if not st.session_state.viva_active:
-        title = st.text_input("Experiment Title / Aim*", placeholder="e.g., Binary Search Tree Implementation in Python")
-        notes = st.text_area("Paste Experiment Theory, Algorithm, or Code*", height=150, placeholder="Paste your lab manual text or program code here...")
+        title = st.text_input("Experiment Title / Aim*", placeholder="e.g., Automatic Plant Watering System")
+        notes = st.text_area("Paste Experiment Theory, Algorithm, or Code*", height=150, placeholder="Paste your lab notes, circuit working, or code here...")
 
-        if st.button("🎤 Start Interactive Viva Session", type="primary"):
+        if st.button("🎤 Start Continuous Viva Session", type="primary"):
             if not title.strip() and not notes.strip():
                 st.warning("Please enter an experiment title or paste your notes/code first!")
                 return
-
             topic = title.strip() if title.strip() else "this experiment"
-            words = list(set(re.findall(r"\b[A-Za-z]{5,}\b", notes)))
-            ignore = {"return", "import", "printf", "system", "public", "static", "string", "output", "result", "values", "include"}
-            keys = [w for w in words if w.lower() not in ignore][:4]
-            key_sum = ", ".join(keys) if keys else "core algorithm steps and input/output constraints"
-
-            qs = [
-                {"q": f"What is the primary objective of '{topic}', and where is it used in real-world systems?",
-                 "a": f"The goal of {topic} is to implement and verify {key_sum}. In real-world systems, it automates processing or hardware control.",
-                 "kw": [w.lower() for w in keys] + ["purpose", "objective", "used", "application", "data", "system"]},
-                {"q": f"What are the key components, variables, or steps in '{topic}'?",
-                 "a": f"Key elements include: {key_sum}. Each stage processes inputs toward the expected output.",
-                 "kw": [w.lower() for w in keys] + ["input", "output", "variable", "step", "function", "loop"]},
-                {"q": f"What happens if invalid, empty, or extreme boundary inputs are given to '{topic}'?",
-                 "a": "Without boundary checks, empty or out-of-range inputs cause runtime errors, infinite loops, or inaccurate readings.",
-                 "kw": ["error", "empty", "null", "crash", "overflow", "boundary", "invalid", "base", "check"]},
-                {"q": f"How can you optimize '{topic}' or what alternative method achieves the same result?",
-                 "a": "Optimization involves lowering time/space complexity or noise—such as choosing iterative vs. recursive approaches.",
-                 "kw": ["time", "space", "complexity", "faster", "memory", "optimize", "alternative", "library", "recursion"]}
-            ]
-            if any(k in notes.lower() for k in ["for ", "while ", "def ", "void ", "int "]):
-                qs.append({"q": "In your code, how does your main loop or function know when to stop executing?",
-                           "a": "It stops when the loop condition evaluates to False or the base return statement is reached.",
-                           "kw": ["condition", "false", "true", "return", "break", "end", "limit", "base"]})
-
-            st.session_state.viva_qs = qs
-            st.session_state.viva_idx = 0
-            st.session_state.viva_show = False
+            st.session_state.viva_topic = topic
+            st.session_state.viva_notes = notes.strip()
+            st.session_state.viva_num = 1
             st.session_state.viva_score = 0
+            st.session_state.viva_show = False
+            st.session_state.viva_curr = make_viva_question(topic, notes, 1)
             st.session_state.viva_active = True
             st.rerun()
     else:
-        qs = st.session_state.viva_qs
-        idx = st.session_state.viva_idx
+        num = st.session_state.viva_num
+        curr = st.session_state.viva_curr
+
         t1, t2 = st.columns([4, 1])
-        t1.markdown(f"**Question {idx + 1} of {len(qs)}** | Score: **{st.session_state.viva_score} / {len(qs)}**")
+        t1.markdown(f"**Question #{num}** &nbsp;|&nbsp; Correct Answers: **{st.session_state.viva_score}**")
         if t2.button("🛑 Quit Viva", use_container_width=True):
             st.session_state.viva_active = False
+            st.success(f"🏁 Viva Ended! You answered **{st.session_state.viva_score}** out of **{num}** question(s) correctly.")
             st.rerun()
 
-        st.progress((idx + 1) / len(qs))
-        curr = qs[idx]
         with st.container(border=True):
             st.markdown(f"### 🧑‍🏫 Examiner: {curr['q']}")
 
-        ans = st.text_area("Type your answer:", key=f"va_{idx}", height=100)
-        b1, b2, _ = st.columns(3)
+        ans = st.text_area("Type your answer:", key=f"va_{num}", height=100)
+        b1, b2, b3 = st.columns(3)
+
         if b1.button("✅ Submit Answer", type="primary", use_container_width=True):
             if not ans.strip():
-                st.warning("Type an answer first, or click 'I Don't Know — Show Answer'!")
+                st.warning("Type an answer first, or click 'I Don't Know'!")
             else:
                 if any(k in ans.lower() for k in curr["kw"]) or len(ans.split()) >= 5:
-                    st.success("👏 Good explanation!")
+                    st.success("👏 Good answer!")
                     if not st.session_state.viva_show:
                         st.session_state.viva_score += 1
                 else:
-                    st.warning("🤔 Partial answer—compare with the model answer below:")
+                    st.warning("🤔 Partial answer—check the model answer below:")
                 st.session_state.viva_show = True
 
         if b2.button("❓ I Don't Know — Show Answer", use_container_width=True):
             st.session_state.viva_show = True
 
+        if b3.button("➡️ Next Question", use_container_width=True):
+            st.session_state.viva_num += 1
+            st.session_state.viva_show = False
+            st.session_state.viva_curr = make_viva_question(st.session_state.viva_topic, st.session_state.viva_notes, st.session_state.viva_num)
+            st.rerun()
+
         if st.session_state.viva_show:
             st.info(f"💡 **Model Answer:** {curr['a']}")
-            if idx + 1 < len(qs):
-                if st.button("➡️ Next Question", type="primary"):
-                    st.session_state.viva_idx += 1
-                    st.session_state.viva_show = False
-                    st.rerun()
-            else:
-                st.success(f"🎉 **Viva Completed!** Final Score: **{st.session_state.viva_score} / {len(qs)}**")
-                if st.button("🔄 Start New Viva"):
-                    st.session_state.viva_active = False
-                    st.rerun()
 
 def render_collab(current_user):
     st.subheader("🤝 Campus Collaboration — Live Shared Team Board")
-    st.caption("Posts are stored live in the cloud—visible to every student opening this website!")
+    st.caption("Visible to all students. Only the student who created a post can remove it.")
 
     posts = list(reversed(fetch_all_posts()))
     t_find, t_post = st.tabs([f"🔍 All Campus Posts ({len(posts)})", "➕ Post Team Requirement"])
+
+    user_uid = str(current_user.get("uid", "")).strip().lower().replace(" ", "")
+    user_contact = str(current_user.get("contact", "")).strip().lower().replace(" ", "")
 
     with t_find:
         f1, f2 = st.columns([2, 1])
@@ -145,6 +158,9 @@ def render_collab(current_user):
         for p in posts:
             if (cat == "All" or p.get("event_type") == cat) and q.lower() in str(p).lower():
                 shown += 1
+                post_contact = str(p.get("contact", "")).strip().lower().replace(" ", "")
+                is_owner = (post_contact != "") and (post_contact == user_uid or post_contact == user_contact)
+
                 with st.container(border=True):
                     c_info, c_del = st.columns([4, 1.4])
                     c_info.markdown(f"#### {p.get('event_name','')} — *{p.get('name','')}* (`{p.get('event_type','')}`)")
@@ -153,10 +169,13 @@ def render_collab(current_user):
                         c_info.write(p["details"])
                     c_info.info(f"📩 **Contact:** {p.get('contact','')}")
 
-                    if c_del.button("✅ Found / Remove", key=f"del_{p.get('id', shown)}", use_container_width=True):
-                        delete_post_from_sheet(p.get("id"))
-                        st.success("Post removed for everyone!")
-                        st.rerun()
+                    if is_owner:
+                        if c_del.button("✅ Found / Remove", key=f"del_{p.get('id', shown)}", use_container_width=True):
+                            delete_post_from_sheet(p.get("id"))
+                            st.success("Your post has been removed!")
+                            st.rerun()
+                    else:
+                        c_del.caption("🔒 Posted by Author")
         if shown == 0:
             st.info("No active team posts yet—be the first to post in the next tab!")
 
@@ -167,28 +186,3 @@ def render_collab(current_user):
         c1, c2 = st.columns(2)
         name = c1.text_input("Your Name, Year & Branch*", value=current_user.get("name", ""))
         etype = c1.selectbox("Category*", ["Hackathon", "Mini Project", "Major Project", "Research Paper"])
-        ename = c2.text_input("Event / Project Name*", placeholder="e.g., Smart Campus Hackathon")
-        contact = c2.text_input("Your Contact (Email / Phone)*", value=current_user.get("contact", ""))
-        have = st.multiselect("Skills You Have*", SKILLS)
-        need = st.multiselect("Skills You Need*", SKILLS)
-        desc = st.text_area("Short Description (Optional)", max_chars=250)
-
-        if st.button("🚀 Publish Post to All Students", type="primary"):
-            if not name.strip() or not ename.strip() or not contact.strip() or not have or not need:
-                st.error("⚠️ Please fill all (*) required fields.")
-            elif any(b in f"{name} {ename} {desc}".lower() for b in BANNED):
-                st.error("🚫 Blocked by campus moderation filter.")
-            else:
-                add_post_to_sheet({
-                    "id": str(uuid.uuid4())[:8],
-                    "name": name.strip(),
-                    "event_type": etype,
-                    "event_name": ename.strip(),
-                    "have": ", ".join(have),
-                    "need": ", ".join(need),
-                    "details": desc.strip(),
-                    "contact": contact.strip(),
-                    "posted_on": str(date.today())
-                })
-                st.success("✅ Published live! Every student using this link can now see your post.")
-                st.rerun()
