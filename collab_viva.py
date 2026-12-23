@@ -186,3 +186,9 @@ def render_collab(current_user):
                     "event_name": ename.strip(),
                     "have": ", ".join(have),
                     "need": ", ".join(need),
+                    "details": desc.strip(),
+                    "contact": contact.strip(),
+                    "posted_on": str(date.today())
+                })
+                st.success("✅ Published live! Every student using this link can now see your post.")
+                st.rerun()
